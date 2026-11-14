@@ -37,12 +37,17 @@ RSpec.describe MethodTimer::Instrumenter do
       expect(target.visible_helper).to eq(:hidden)
     end
 
-    it 'adds no allocations of its own to an instrumented call' do
-      target.assign = 1
-      allocations_before = GC.stat(:total_allocated_objects)
-      1_000.times { target.assign = 1 }
+    it 'adds no allocations of its own while actively profiling calls' do
+      allocations = nil
+      timer.run do
+        1_000.times { target.assign = 1 }
+        allocations_before = GC.stat(:total_allocated_objects)
+        1_000.times { target.assign = 1 }
+        allocations = GC.stat(:total_allocated_objects) - allocations_before
+      end
 
-      expect(GC.stat(:total_allocated_objects) - allocations_before).to be < 10
+      expect(allocations).to be < 10
+      expect(timer.stats.fetch('Target#assign=')[:calls]).to eq(2_000)
     end
 
     it 'strips the namespace shared by all instrumented classes from labels' do
