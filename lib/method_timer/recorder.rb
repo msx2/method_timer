@@ -19,6 +19,7 @@ module MethodTimer
     def reset
       STATS.map! { [0.0, 0.0, 0, 0.0, 0, 0, 0] }
       @depth = 0
+      @last_measurement = nil
       @grand_total = 0.0
     end
 

@@ -68,6 +68,17 @@ MethodTimer.stats                                # the numbers as a hash
 MethodTimer.uninstall                            # remove all wrappers (methods run at full speed again)
 ```
 
+`report` sorts by self Ruby time descending by default. Choose another column or show only the first rows:
+
+```ruby
+MethodTimer.report(sort: :allocs, limit: 20, threshold: 0)
+```
+
+Supported sort keys are `:self` (Ruby time), `:total`, `:sql`, `:gc`, `:calls`, `:sql_calls` and `:allocs`.
+All sort descending; ties use the method name. `limit: nil` shows all matching rows, and `limit: 0` shows
+only totals. `threshold` still filters by total method time, before the limit. Totals always include all
+measured methods, not just the visible rows.
+
 `install` options:
 
 - `only: [:call, :build]`: wrap only these method names (an array of symbols), across the class or namespace and
@@ -98,9 +109,42 @@ MethodTimer.run { MyApp::Billing::MonthlyRun.new.call }
 # Helpers still run, but their time is included in the selected caller's self time.
 ```
 
-Labels in `stats` and the report use the namespace shared by all currently instrumented classes and modules.
-Adding another class can lengthen existing labels to keep them unique. The latest `install`'s `strip_root`
-setting applies to all labels.
+Labels use the namespace shared by all instrumented classes and modules. Adding another class can lengthen
+labels in `stats` to keep them unique. The latest `install`'s `strip_root` setting applies to those live
+counters. Reports keep the labels and overhead calibration captured when their measurement finished.
+
+### Reports as data
+
+Set `format` before profiling. The default, `:table`, prints a report at the end of `run` and `bench`,
+as above. With `:hash`, neither operation prints a report; call `report` when you need the data:
+
+```ruby
+MethodTimer.format = :hash
+value = MethodTimer.run { thing_to_profile } # still returns the block's value
+data = MethodTimer.report(sort: :allocs, limit: 20, threshold: 0)
+
+data[:methods] # ordered hash of method labels and their metrics (same fields as MethodTimer.stats)
+data[:totals]  # wall_t, ruby_t, sql_t, gc_t, calls, sql_calls, allocs, overhead_t
+data[:rss]     # { start:, peak:, end: } in bytes, or nil without rss: true
+
+MethodTimer.bench { thing_to_benchmark }
+benchmark = MethodTimer.report
+# methods: {}, totals: { wall_t:, sql_t:, gc_t:, sql_calls:, allocs: }, rss: nil
+
+MethodTimer.format = :table
+MethodTimer.report # prints the saved benchmark without measuring it again
+```
+
+All times in the hash are unrounded seconds. Per-method `self_t` retains the `stats` meaning: self time
+including SQL and GC; subtract `sql_t` and `gc_t` for self Ruby time. `totals[:ruby_t]` already excludes both.
+Profile totals other than `wall_t` describe the instrumented methods; benchmark totals describe the block.
+`overhead_t` is an estimate, not subtracted from the measurements.
+
+Only the last measurement is kept. Each completed `run` or `bench` replaces it; previously returned hashes
+remain independent and can be changed by the caller. `reset` and `uninstall` clear the saved measurement,
+but keep the configured format. Before any measurement, `report` shows an empty profile.
+Only `:table` and `:hash` are accepted. Choose the format before profiling; it can also be changed afterward
+to render the same saved measurement differently.
 
 ### Class and module methods
 

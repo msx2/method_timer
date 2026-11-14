@@ -28,6 +28,12 @@ module MethodTimer
 
     private
 
+    def finish_rss(sampler)
+      @rss_end = current_rss
+      @rss_peak = [@rss_start, stop_rss_sampler(sampler), @rss_end].compact.max
+      { start: @rss_start, peak: @rss_peak, end: @rss_end }
+    end
+
     # Samples the peak RSS from a child shell process, so sampling allocates nothing in this process and can't
     # skew allocs or self(gc). The child keeps the maximum and prints it (in KB) once, when stopped.
     def start_rss_sampler

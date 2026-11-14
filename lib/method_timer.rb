@@ -28,6 +28,7 @@ module MethodTimer
   @strip_root = true
   @common_prefix = ''
   @name_width = 65
+  @format = :table
 
   class << self
     def run(rss: false)
@@ -42,15 +43,14 @@ module MethodTimer
     ensure
       @grand_total = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
       @thread = nil
-      if rss
-        @rss_end = current_rss
-        @rss_peak = [@rss_start, stop_rss_sampler(sampler), @rss_end].compact.max
-      end
+      memory = finish_rss(sampler) if rss
       unsubscribe_sql(subscriber)
-      report
+      @last_measurement = { kind: :run, methods: stats, wall_t: @grand_total, overhead: @overhead, rss: memory }
+      report if format == :table
     end
 
     def bench(rss: false)
+      reset
       sql = [0.0, 0] # [time, calls]
       subscriber = subscribe_sql do |duration|
         sql[0] += duration
@@ -68,13 +68,14 @@ module MethodTimer
           GC.total_time - start[1],
           GC.stat(:total_allocated_objects) - start[2]
         ]
-        if rss
-          @rss_end = current_rss
-          @rss_peak = [@rss_start, stop_rss_sampler(sampler), @rss_end].compact.max
-        end
+        memory = finish_rss(sampler) if rss
+        @last_measurement = {
+          kind: :bench, methods: {}, wall_t: elapsed[0], gc_t: elapsed[1] / 1_000_000_000.0,
+          allocs: elapsed[2], sql_t: sql[0], sql_calls: sql[1], rss: memory
+        }
       end
       unsubscribe_sql(subscriber)
-      report_bench(elapsed, sql, rss) if elapsed
+      report if elapsed && format == :table
     end
   end
 end
