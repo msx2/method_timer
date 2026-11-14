@@ -8,7 +8,9 @@ module MethodTimer
     def subscribe_sql
       return unless defined?(ActiveSupport::Notifications)
 
+      thread = Thread.current
       ActiveSupport::Notifications.subscribe('sql.active_record') do |event|
+        next unless Thread.current.equal?(thread)
         next if event.payload[:cached] || event.payload[:name] == 'SCHEMA'
 
         # shortcut: ActiveSupport < 7.2 lacks event GC timing; upgrade for a disjoint SQL/GC split.

@@ -269,8 +269,9 @@ For an exact real run time, use `bench`.
 
 - `uninstall` removes the timing code, but each instrumented class keeps an empty prepended module until the
   process exits (Ruby can't un-prepend). It has no per-call cost.
-- Only the thread running `run` is profiled: instrumented methods called from other threads run untimed (and
-  their SQL isn't counted). Run one profiled block at a time.
+- Only the thread running `run` is profiled: instrumented methods called from other threads run untimed.
+  Both `run` and `bench` ignore SQL from other threads. GC, allocation and RSS counters are process-wide.
+  Run one profiled block at a time.
 - With `rss: true`, memory is sampled by a child `sh` process (reading `/proc/<pid>/statm` on Linux, `ps`
   elsewhere), so sampling doesn't add allocations or GC to the profiled process.
 - Lambdas and blocks aren't methods, so their time is counted in the method that calls them.

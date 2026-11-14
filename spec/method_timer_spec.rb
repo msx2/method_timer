@@ -104,6 +104,19 @@ RSpec.describe MethodTimer do
   end
 
   describe '.bench' do
+    it 'counts only SQL from its own thread, even when it is not the main thread' do
+      allow(described_class).to receive(:warn).and_call_original
+
+      expect do
+        Thread.new do
+          described_class.bench do
+            Thread.new { 3.times { target.query } }.value
+            target.query
+          end
+        end.value
+      end.to output(/SQL\s+[\d.]+s \(1 queries\)/).to_stderr
+    end
+
     it 'excludes report output from allocation measurements' do
       lines = []
       allow(described_class).to receive(:warn) do |line|

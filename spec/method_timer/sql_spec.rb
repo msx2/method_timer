@@ -28,6 +28,17 @@ RSpec.describe MethodTimer::Sql do
     expect(timings).to be_empty
   end
 
+  it 'ignores SQL from threads other than the subscribing thread' do
+    timings = []
+    subscriber = timer.send(:subscribe_sql) { |duration| timings << duration }
+    Thread.new { 3.times { instrument } }.value
+    instrument
+
+    expect(timings.size).to eq(1)
+  ensure
+    timer.send(:unsubscribe_sql, subscriber)
+  end
+
   it 'excludes GC pauses from SQL duration' do
     duration = nil
     subscriber = timer.send(:subscribe_sql) { |elapsed| duration = elapsed }
