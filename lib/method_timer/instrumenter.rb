@@ -13,10 +13,9 @@ module MethodTimer
       classes = []
       classes << root if root.is_a?(Class)
       each_class(root) { |k| classes << k }
-      sources = classes.flat_map { |k| [k, *own_included_modules(k)] }
-      @common_prefix = common_namespace(sources.filter_map(&:name))
       already = @instrumented.size
       classes.each { |k| instrument(k) }
+      @common_prefix = common_namespace(@instrumented.keys.filter_map(&:name))
       calibrate
       warn "MethodTimer: instrumented #{@instrumented.size - already} classes/modules under #{root} " \
            '(overhead %.2fµs per call).' % (@overhead * 1e6)
@@ -86,9 +85,9 @@ module MethodTimer
 
     # Strips the namespace shared by all instrumented sources, so labels stay short yet unique
     # (a single fixed prefix removed from already-unique names cannot collide).
-    def label_for(klass)
-      return klass.name unless @strip_root && klass.name && !@common_prefix.to_s.empty?
-      klass.name.sub(/\A#{Regexp.escape(@common_prefix)}::/, '')
+    def label_for(name)
+      return name unless @strip_root && !@common_prefix.to_s.empty?
+      name.delete_prefix("#{@common_prefix}::")
     end
 
     def instrument(klass)
@@ -101,7 +100,7 @@ module MethodTimer
     def instrument_owner(source)
       return if @instrumented[source]
       wrapper = @instrumented[source] = Module.new
-      wrap_methods(wrapper, source, label_for(source))
+      wrap_methods(wrapper, source)
       source.prepend(wrapper)
     end
 
@@ -111,12 +110,12 @@ module MethodTimer
       (klass.ancestors - inherited).select { |a| a.instance_of?(Module) && a != klass && a.name }
     end
 
-    def wrap_methods(wrapper, source, label)
+    def wrap_methods(wrapper, source)
       privates = source.private_instance_methods(false)
       protecteds = source.protected_instance_methods(false)
       methods = source.instance_methods(false) + privates
       methods.each do |m|
-        define_wrapper(wrapper, m, register("#{label}##{m}"))
+        define_wrapper(wrapper, m, register("#{source.name}##{m}"))
         wrapper.send(:private, m) if privates.include?(m)
         wrapper.send(:protected, m) if protecteds.include?(m)
       end

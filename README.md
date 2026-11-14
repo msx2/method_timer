@@ -78,6 +78,10 @@ You can call `install` several times to time a few unrelated classes together. T
 code in the same session, `uninstall` first, so the previous classes stop paying the per-call cost and don't show
 up in the next report. (`run` already clears the numbers from the previous run.)
 
+Labels in `stats` and the report use the namespace shared by all currently instrumented classes and modules.
+Adding another class can lengthen existing labels to keep them unique. The latest `install`'s `strip_root`
+setting applies to all labels.
+
 ### Example: plain Ruby
 
 A CSV export of 50,000 orders, each with 5 items:

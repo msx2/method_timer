@@ -51,12 +51,39 @@ RSpec.describe MethodTimer::Instrumenter do
       expect(timer.stats.keys).to include('Target#call')
     end
 
+    it 'keeps results distinct across installs of classes with the same short name' do
+      timer.uninstall
+      stub_const('MethodTimerSpec::First::Service', Class.new { def call = :first })
+      stub_const('MethodTimerSpec::Second::Service', Class.new { def call = :second })
+      timer.install(MethodTimerSpec::First::Service, silence_sql: false)
+      timer.run { 2.times { MethodTimerSpec::First::Service.new.call } }
+
+      expect(timer.stats['Service#call']).to include(calls: 2)
+
+      timer.install(MethodTimerSpec::Second::Service, silence_sql: false)
+      expect(timer.stats['First::Service#call']).to include(calls: 2)
+
+      timer.run do
+        2.times { MethodTimerSpec::First::Service.new.call }
+        MethodTimerSpec::Second::Service.new.call
+      end
+
+      expect(timer.stats['First::Service#call']).to include(calls: 2)
+      expect(timer.stats['Second::Service#call']).to include(calls: 1)
+      allow(timer).to receive(:warn).and_call_original
+      expect { timer.report(threshold: 0) }
+        .to output(/(?=.*First::Service#call)(?=.*Second::Service#call).*\(3 calls x/m).to_stderr
+    end
+
     it 'keeps the full namespace with strip_root: false' do
       stub_const('MethodTimerSpec::Full', Class.new { def full = :full })
       timer.install(MethodTimerSpec::Full, silence_sql: false, strip_root: false)
-      timer.run { MethodTimerSpec::Full.new.full }
+      timer.run do
+        target.call(1, key: 2)
+        MethodTimerSpec::Full.new.full
+      end
 
-      expect(timer.stats.keys).to include('MethodTimerSpec::Full#full')
+      expect(timer.stats.keys).to include('MethodTimerSpec::Target#call', 'MethodTimerSpec::Full#full')
     end
 
     it 'reports methods of directly included modules under the module name' do
