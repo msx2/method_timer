@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
 module MethodTimer
-  # Wraps selected methods of the instrumented classes (and their directly included modules) in a prepended module
+  # Wraps selected methods at their class, module or singleton-class owner in a prepended module
   # that calls MethodTimer.enter / MethodTimer.leave around it.
   module Instrumenter
     CALIBRATION_CALLS = 200_000
 
-    def install(root, silence_sql: true, strip_root: true, only: nil)
+    def install(root, silence_sql: true, strip_root: true, only: nil, singleton: false)
       valid_only = only.nil? || (only.is_a?(Array) && only.all?(Symbol))
       raise ArgumentError, 'only must be an array of symbols or nil' unless valid_only
       @root = root
@@ -16,12 +16,12 @@ module MethodTimer
         @saved_sql_logger ||= [ActiveRecord::Base.logger]
         ActiveRecord::Base.logger = nil
       end
-      classes = []
-      classes << root if root.is_a?(Class)
-      each_class(root) { |k| classes << k }
+      targets = [root]
+      each_module(root) { |mod| targets << mod }
+      targets.select! { |mod| mod.is_a?(Class) } unless singleton
       already = @instrumented.size
-      classes.each { |k| instrument(k, only) }
-      @common_prefix = common_namespace(@instrumented.keys.filter_map(&:name))
+      targets.each { |target| instrument(target, only, singleton) }
+      @common_prefix = common_namespace(@instrumented.keys.filter_map { |source| owner_name(source) })
       calibrate
       warn "MethodTimer: instrumented #{@instrumented.size - already} classes/modules under #{root} " \
            '(overhead %.2fµs per call).' % (@overhead * 1e6)
@@ -80,14 +80,14 @@ module MethodTimer
       Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
     end
 
-    def each_class(mod, seen = {}, &blk)
+    def each_module(mod, seen = {}, &blk)
       return if seen[mod]
       seen[mod] = true
       mod.constants(false).each do |c|
         val = mod.const_get(c)
         next unless val.is_a?(Module) && val.name&.start_with?(mod.name.to_s)
-        yield(val) if val.is_a?(Class)
-        each_class(val, seen, &blk)
+        yield(val)
+        each_module(val, seen, &blk)
       end
     rescue StandardError
       nil
@@ -100,9 +100,17 @@ module MethodTimer
       name.delete_prefix("#{@common_prefix}::")
     end
 
-    def instrument(klass, only)
-      instrument_owner(klass, only)
-      own_included_modules(klass).each { |mod| instrument_owner(mod, only) }
+    def owner_name(source)
+      source.singleton_class? ? source.attached_object.name : source.name
+    end
+
+    def instrument(target, only, singleton)
+      sources = target.is_a?(Class) ? [target] : []
+      sources << target.singleton_class if singleton
+      sources.each do |source|
+        instrument_owner(source, only)
+        own_included_modules(source).each { |mod| instrument_owner(mod, only) }
+      end
     end
 
     # Prepend a timing wrapper into the method owner itself (class or module) so that each ancestor
@@ -111,12 +119,12 @@ module MethodTimer
       return if @instrumented[source]
       wrapper = Module.new
       wrapped_methods = wrap_methods(wrapper, source, only)
-      return if only && wrapped_methods.empty?
+      return if wrapped_methods.empty? && (only || source.singleton_class?)
       @instrumented[source] = wrapper
       source.prepend(wrapper)
     end
 
-    # Modules mixed directly into klass (not inherited from its superclass, not anonymous wrappers).
+    # Named modules mixed into a class or singleton class, excluding inherited and anonymous layers.
     def own_included_modules(klass)
       inherited = klass.superclass ? klass.superclass.ancestors : []
       (klass.ancestors - inherited).select { |a| a.instance_of?(Module) && a != klass && a.name }
@@ -127,8 +135,9 @@ module MethodTimer
       protecteds = source.protected_instance_methods(false)
       methods = source.instance_methods(false) + privates
       methods &= only if only
+      prefix = "#{owner_name(source)}#{source.singleton_class? ? '.' : '#'}"
       methods.each do |m|
-        define_wrapper(wrapper, m, register("#{source.name}##{m}"))
+        define_wrapper(wrapper, m, register("#{prefix}#{m}"))
         wrapper.send(:private, m) if privates.include?(m)
         wrapper.send(:protected, m) if protecteds.include?(m)
       end

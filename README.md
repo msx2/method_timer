@@ -55,6 +55,7 @@ in the development group and you open a production console).
 MethodTimer works with any Ruby code: plain classes and modules, Rails models and services, or classes from other
 gems. Point `install` at a class or a namespace; every instance method defined there (public, protected and
 private, plus methods of modules included directly into those classes) gets timed.
+Pass `singleton: true` to also time class and module methods, including methods added through `extend`.
 
 ### Where does the time go?
 
@@ -73,6 +74,9 @@ MethodTimer.uninstall                            # remove all wrappers (methods 
   directly included modules. Public, protected and private methods can be selected. Omit it or pass `nil` to
   wrap all methods; `[]` selects none. Names absent from a class or module are skipped. Unselected methods
   have no wrappers, so filtering reduces profiling overhead rather than just hiding report rows.
+- `singleton: true`: also wrap class and module singleton methods under the root, plus methods from directly
+  extended named modules. Supports `def self.call`, `class << self`, `module_function` and `extend self`.
+  The default is `false`. `only:` applies to both instance and singleton methods.
 - `strip_root: false`: keep the full namespace in labels (by default the namespace shared by all instrumented
   classes is stripped).
 - `silence_sql: false`: keep the ActiveRecord logger (it's silenced by default, as logging every query distorts
@@ -84,8 +88,9 @@ code in the same session, `uninstall` first, so the previous classes stop paying
 up in the next report. (`run` already clears the numbers from the previous run.)
 
 Already instrumented classes and modules keep their original method selection. To change their `only:` filter,
-call `uninstall` first. Included modules are instrumented at their shared owner, so this also applies when
-multiple classes include the same module.
+call `uninstall` first. Included and extended modules are instrumented at their shared owner, so this also
+applies when multiple classes use the same module. A later `install(root, singleton: true)` can add singleton
+owners without rewrapping existing instance methods.
 
 ```ruby
 MethodTimer.install(MyApp::Billing, only: [:call]) # time entry points, not every helper
@@ -96,6 +101,22 @@ MethodTimer.run { MyApp::Billing::MonthlyRun.new.call }
 Labels in `stats` and the report use the namespace shared by all currently instrumented classes and modules.
 Adding another class can lengthen existing labels to keep them unique. The latest `install`'s `strip_root`
 setting applies to all labels.
+
+### Class and module methods
+
+```ruby
+MethodTimer.install(MyApp, singleton: true, only: [:call])
+MethodTimer.run { MyApp::Billing.call }
+```
+
+Direct singleton methods use labels such as `Billing.call`; instance methods use `Billing#call`.
+Methods from a named module keep their defining-owner label, such as `ClassMethods#call`, whether reached
+through `include` or `extend`. That owner is instrumented once and its calls share one stats entry.
+`extend self` also uses the module's `#method` label; `module_function` copies use `ModuleName.method`.
+
+Inherited implementations and `super` calls are timed when their owners are included in the install scope.
+Installing a subclass alone does not instrument methods defined only on external parent classes or their
+mixins. Install those parents too, or a namespace containing them.
 
 ### Example: plain Ruby
 
@@ -239,8 +260,8 @@ Measurements and RSS sampling finish before cleanup and report output, so printi
 
 ### What isn't timed
 
-- Class (singleton) methods such as `Report.build`: only instance methods are wrapped. Their time counts toward
-  the instance methods they call, or use `bench`.
+- Class and module singleton methods unless `singleton: true` is passed to `install`.
+- Inherited methods whose defining owners aren't in the install scope.
 - Top-level methods, lambdas and blocks: they aren't methods of an instrumented class.
 - Methods defined after `install` (e.g. ActiveRecord attribute readers, which Rails defines on first use) and
   methods in anonymous modules: `install` wraps the methods that exist when it runs.
