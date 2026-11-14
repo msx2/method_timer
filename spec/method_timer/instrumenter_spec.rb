@@ -220,6 +220,51 @@ RSpec.describe MethodTimer::Instrumenter do
   end
 
   describe '.uninstall' do
+    context 'with an instrumented constructor' do
+      let(:target_class) do
+        Class.new do
+          attr_reader :value
+
+          def initialize(value, suffix:)
+            @value = yield("#{value}#{suffix}")
+          end
+        end
+      end
+
+      [nil, false, true].each do |verbosity|
+        it "removes constructor wrappers silently and preserves verbosity #{verbosity.inspect}" do
+          previous = $VERBOSE
+          $VERBOSE = verbosity
+
+          timer.run { target_class.new('before', suffix: '!') { |value| value.upcase } }
+          expect(timer.stats.fetch('Target#initialize')[:calls]).to eq(1)
+          expect { timer.uninstall }.not_to output.to_stderr
+
+          expect($VERBOSE).to eq(verbosity)
+          expect(target_class.instance_method(:initialize).owner).to eq(target_class)
+          expect(target_class.private_instance_methods).to include(:initialize)
+          expect(target_class.new('after', suffix: '!') { |value| value.upcase }.value).to eq('AFTER!')
+        ensure
+          $VERBOSE = previous
+        end
+      end
+
+      it 'restores verbosity when removing a constructor wrapper raises' do
+        timer.uninstall
+        timer.install(target_class, only: [:initialize], silence_sql: false)
+        wrapper = target_class.instance_method(:initialize).owner
+        wrapper.freeze
+        previous = $VERBOSE
+        $VERBOSE = true
+
+        expect { timer.uninstall }.to raise_error(FrozenError)
+        expect($VERBOSE).to be(true)
+      ensure
+        $VERBOSE = previous
+        timer.instance_variable_get(:@instrumented).delete(target_class)
+      end
+    end
+
     it 'removes the wrappers so calls are no longer timed' do
       expect(timer.uninstall).to eq(1)
       timer.run { target.call(1, key: 2) }

@@ -33,7 +33,12 @@ module MethodTimer
     def uninstall
       @instrumented.each_value do |wrapper|
         (wrapper.instance_methods(false) + wrapper.private_instance_methods(false)).each do |m|
+          verbosity = $VERBOSE
+          # Ruby warns even when removing only our prepended constructor wrapper.
+          $VERBOSE = nil if m == :initialize
           wrapper.send(:remove_method, m)
+        ensure
+          $VERBOSE = verbosity if m == :initialize
         end
       end
       count = @instrumented.size
