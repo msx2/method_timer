@@ -133,6 +133,74 @@ RSpec.describe MethodTimer::Instrumenter do
     end
   end
 
+  describe 'SQL logging' do
+    let(:logger) { Object.new }
+
+    before do
+      stub_const('ActiveRecord::Base', Class.new do
+        class << self
+          attr_accessor :logger
+        end
+      end)
+      ActiveRecord::Base.logger = logger
+    end
+
+    it 'silences SQL until uninstall restores the original logger' do
+      timer.install(MethodTimerSpec)
+      expect(ActiveRecord::Base.logger).to be_nil
+
+      timer.uninstall
+
+      expect(ActiveRecord::Base.logger).to equal(logger)
+    end
+
+    it 'preserves the original logger across repeated installs' do
+      2.times { timer.install(MethodTimerSpec) }
+      timer.uninstall
+
+      expect(ActiveRecord::Base.logger).to equal(logger)
+    end
+
+    it 'does not overwrite a logger replaced while profiling' do
+      timer.install(MethodTimerSpec)
+      replacement = Object.new
+      ActiveRecord::Base.logger = replacement
+      timer.uninstall
+
+      expect(ActiveRecord::Base.logger).to equal(replacement)
+    end
+
+    it 'leaves the logger unchanged with silence_sql: false' do
+      timer.install(MethodTimerSpec, silence_sql: false)
+      expect(ActiveRecord::Base.logger).to equal(logger)
+
+      timer.uninstall
+
+      expect(ActiveRecord::Base.logger).to equal(logger)
+    end
+
+    it 'captures the current logger when installed again after uninstall' do
+      timer.install(MethodTimerSpec)
+      timer.uninstall
+      replacement = Object.new
+      ActiveRecord::Base.logger = replacement
+      timer.install(MethodTimerSpec)
+      timer.uninstall
+
+      expect(ActiveRecord::Base.logger).to equal(replacement)
+    end
+
+    it 'remembers an initially nil logger across repeated installs' do
+      ActiveRecord::Base.logger = nil
+      timer.install(MethodTimerSpec)
+      ActiveRecord::Base.logger = logger
+      timer.install(MethodTimerSpec)
+      timer.uninstall
+
+      expect(ActiveRecord::Base.logger).to be_nil
+    end
+  end
+
   describe '.common_namespace' do
     it 'returns the longest shared namespace' do
       expect(timer.common_namespace(%w[A::B::C A::B::D::E])).to eq('A::B')

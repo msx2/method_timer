@@ -72,7 +72,8 @@ MethodTimer.uninstall                            # remove all wrappers (methods 
 - `strip_root: false`: keep the full namespace in labels (by default the namespace shared by all instrumented
   classes is stripped).
 - `silence_sql: false`: keep the ActiveRecord logger (it's silenced by default, as logging every query distorts
-  timings).
+  timings). `uninstall` restores the original logger only if the current logger is still `nil`, leaving any
+  replacement logger untouched. Repeated installs keep the original logger saved until `uninstall`.
 
 You can call `install` several times to time a few unrelated classes together. To profile a different piece of
 code in the same session, `uninstall` first, so the previous classes stop paying the per-call cost and don't show

@@ -9,7 +9,11 @@ module MethodTimer
     def install(root, silence_sql: true, strip_root: true)
       @root = root
       @strip_root = strip_root
-      ActiveRecord::Base.logger = nil if silence_sql && defined?(ActiveRecord::Base)
+      if silence_sql && defined?(ActiveRecord::Base)
+        # A saved nil logger must stay distinct from no saved logger.
+        @saved_sql_logger ||= [ActiveRecord::Base.logger]
+        ActiveRecord::Base.logger = nil
+      end
       classes = []
       classes << root if root.is_a?(Class)
       each_class(root) { |k| classes << k }
@@ -32,6 +36,10 @@ module MethodTimer
       end
       count = @instrumented.size
       @instrumented.clear
+      if @saved_sql_logger && defined?(ActiveRecord::Base) && ActiveRecord::Base.logger.nil?
+        ActiveRecord::Base.logger = @saved_sql_logger.first
+      end
+      @saved_sql_logger = nil
       reset
       count
     end
