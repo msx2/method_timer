@@ -104,6 +104,58 @@ RSpec.describe MethodTimer do
   end
 
   describe '.bench' do
+    it 'excludes report output from allocation measurements' do
+      lines = []
+      allow(described_class).to receive(:warn) do |line|
+        1_000.times { Object.new }
+        lines << line
+      end
+
+      described_class.bench { 10.times { Object.new } }
+
+      allocations = lines.find { |line| line.start_with?('allocations') }.split.last.to_i
+      expect(allocations).to be >= 10
+      expect(allocations).to be < 100
+    end
+
+    it 'excludes report output from GC measurements' do
+      lines = []
+      allow(described_class).to receive(:warn) do |line|
+        GC.start
+        lines << line
+      end
+
+      described_class.bench { nil }
+
+      expect(lines.find { |line| line.start_with?('GC') }.split.last.to_f).to eq(0.0)
+    end
+
+    it 'stops timing before unsubscribing from SQL' do
+      lines = []
+      allow(described_class).to receive(:warn) { |line| lines << line }
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(0.0)
+      allow(described_class).to receive(:unsubscribe_sql).and_wrap_original do |original, subscriber|
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(10.0)
+        original.call(subscriber)
+      end
+
+      described_class.bench { nil }
+
+      expect(lines.first).to match(/wall\s+0\.000s/)
+    end
+
+    it 'finishes RSS sampling before printing the report' do
+      lines = []
+      allow(described_class).to receive(:warn) { |line| lines << line }
+      allow(described_class).to receive_messages(start_rss_sampler: :sampler, stop_rss_sampler: 100)
+      allow(described_class).to receive(:current_rss) { lines.empty? ? 100 : 500 }
+
+      described_class.bench(rss: true) { nil }
+
+      expect(lines.find { |line| line.include?('RSS end') }).to include('100.0B')
+      expect(lines.find { |line| line.include?('RSS peak') }).to include('100.0B')
+    end
+
     it 'reports the highest RSS sampled during the block, not the final reading' do
       allow(described_class).to receive_messages(start_rss_sampler: :sampler)
       allow(described_class).to receive(:current_rss).and_return(100, 200)
@@ -122,6 +174,14 @@ RSpec.describe MethodTimer do
       expect { result = described_class.bench { target.query } }
         .to output(/wall.*\nGC.*\nSQL .*\(1 queries\)\nallocations/m).to_stderr
       expect(result).to eq(:queried)
+    end
+
+    it 'prints measurements without swallowing an exception from the block' do
+      allow(described_class).to receive(:warn).and_call_original
+
+      expect do
+        expect { described_class.bench { raise 'benchmark failed' } }.to raise_error(RuntimeError, 'benchmark failed')
+      end.to output(/wall.*\nGC.*\nSQL.*\nallocations/m).to_stderr
     end
   end
 end

@@ -62,8 +62,19 @@ module MethodTimer
       start = [Process.clock_gettime(Process::CLOCK_MONOTONIC), GC.total_time, GC.stat(:total_allocated_objects)]
       yield
     ensure
+      if start
+        elapsed = [
+          Process.clock_gettime(Process::CLOCK_MONOTONIC) - start[0],
+          GC.total_time - start[1],
+          GC.stat(:total_allocated_objects) - start[2]
+        ]
+        if rss
+          @rss_end = current_rss
+          @rss_peak = [@rss_start, stop_rss_sampler(sampler), @rss_end].compact.max
+        end
+      end
       unsubscribe_sql(subscriber)
-      report_bench(start, sql, rss, sampler) if start
+      report_bench(elapsed, sql, rss) if elapsed
     end
   end
 end

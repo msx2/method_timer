@@ -220,6 +220,7 @@ MethodTimer.bench(rss: true) { thing_to_measure } # plus memory at start, peak (
 ```
 
 When comparing two versions of real code, run `bench` in a fresh process without `install`.
+Measurements and RSS sampling finish before cleanup and report output, so printing the report isn't measured.
 
 ### What isn't timed
 
