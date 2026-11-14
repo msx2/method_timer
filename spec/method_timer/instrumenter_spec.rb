@@ -13,6 +13,10 @@ RSpec.describe MethodTimer::Instrumenter do
 
       def visible_helper = hidden_helper
 
+      protected
+
+      def guarded_helper = :guarded
+
       private
 
       def hidden_helper = :hidden
@@ -112,6 +116,109 @@ RSpec.describe MethodTimer::Instrumenter do
     end
   end
 
+  describe '.install with only:' do
+    before { timer.uninstall }
+
+    it 'wraps only selected methods instead of merely hiding other results' do
+      timer.install(MethodTimerSpec::Target, only: [:visible_helper], silence_sql: false)
+      result = timer.run do
+        target.call(1, key: 2)
+        target.visible_helper
+      end
+
+      expect(result).to eq(:hidden)
+      expect(timer.stats.keys).to eq(['Target#visible_helper'])
+      expect(target.method(:call).owner).to eq(MethodTimerSpec::Target)
+      expect(target.method(:hidden_helper).owner).to eq(MethodTimerSpec::Target)
+    end
+
+    it 'can select private methods without changing their visibility' do
+      timer.install(MethodTimerSpec::Target, only: [:hidden_helper], silence_sql: false)
+      timer.run { target.visible_helper }
+
+      expect(timer.stats.keys).to eq(['Target#hidden_helper'])
+      expect { target.hidden_helper }.to raise_error(NoMethodError)
+      expect(target.method(:visible_helper).owner).to eq(MethodTimerSpec::Target)
+    end
+
+    it 'can select protected methods without changing their visibility' do
+      timer.install(MethodTimerSpec::Target, only: [:guarded_helper], silence_sql: false)
+      timer.run { target.send(:guarded_helper) }
+
+      expect(timer.stats.keys).to eq(['Target#guarded_helper'])
+      expect(target_class.protected_instance_methods).to include(:guarded_helper)
+      expect { target.guarded_helper }.to raise_error(NoMethodError)
+    end
+
+    it 'filters classes and directly included modules throughout a namespace' do
+      stub_const('MethodTimerSpec::Mixin', Module.new do
+        def mixed_in = :mixed
+
+        def skipped_mixin = :skipped
+      end)
+      stub_const('MethodTimerSpec::Extra', Class.new do
+        include MethodTimerSpec::Mixin
+        def selected = :selected
+
+        def skipped = :skipped
+      end)
+      timer.install(MethodTimerSpec, only: %i[selected mixed_in], silence_sql: false)
+      extra = MethodTimerSpec::Extra.new
+      timer.run do
+        target.visible_helper
+        extra.selected
+        extra.mixed_in
+        extra.skipped
+        extra.skipped_mixin
+      end
+
+      expect(timer.stats.keys).to contain_exactly('Extra#selected', 'Mixin#mixed_in')
+      expect(extra.method(:skipped).owner).to eq(MethodTimerSpec::Extra)
+      expect(extra.method(:skipped_mixin).owner).to eq(MethodTimerSpec::Mixin)
+      expect(timer.uninstall).to eq(2)
+    end
+
+    [[], [:missing]].each do |filter|
+      it "adds no instrumentation when only: #{filter.inspect} matches no methods" do
+        timer.install(MethodTimerSpec::Target, only: filter, silence_sql: false)
+        timer.run { target.visible_helper }
+
+        expect(timer.stats).to be_empty
+        expect(target.method(:visible_helper).owner).to eq(MethodTimerSpec::Target)
+        expect(timer.uninstall).to eq(0)
+      end
+    end
+
+    it 'instruments all methods when only: nil is passed explicitly' do
+      timer.install(MethodTimerSpec::Target, only: nil, silence_sql: false)
+      timer.run { target.visible_helper }
+
+      expect(timer.stats.keys).to contain_exactly('Target#visible_helper', 'Target#hidden_helper')
+    end
+
+    it 'requires uninstall before changing the filter of an instrumented owner' do
+      timer.install(MethodTimerSpec::Target, only: [:visible_helper], silence_sql: false)
+      timer.install(MethodTimerSpec::Target, only: [:hidden_helper], silence_sql: false)
+      timer.run { target.visible_helper }
+      expect(timer.stats.keys).to eq(['Target#visible_helper'])
+
+      timer.uninstall
+      timer.install(MethodTimerSpec::Target, only: [:hidden_helper], silence_sql: false)
+      timer.run { target.visible_helper }
+      expect(timer.stats.keys).to eq(['Target#hidden_helper'])
+    end
+
+    [false, :call, 'call', ['call'], [:call, 'hidden_helper']].each do |filter|
+      it "rejects only: #{filter.inspect} before adding instrumentation" do
+        expect { timer.install(MethodTimerSpec::Target, only: filter, silence_sql: false) }
+          .to raise_error(ArgumentError, 'only must be an array of symbols or nil')
+
+        expect(target.method(:call).owner).to eq(MethodTimerSpec::Target)
+        expect(timer.uninstall).to eq(0)
+      end
+    end
+  end
+
   describe '.uninstall' do
     it 'removes the wrappers so calls are no longer timed' do
       expect(timer.uninstall).to eq(1)
@@ -180,6 +287,13 @@ RSpec.describe MethodTimer::Instrumenter do
       expect(ActiveRecord::Base.logger).to equal(logger)
 
       timer.uninstall
+
+      expect(ActiveRecord::Base.logger).to equal(logger)
+    end
+
+    it 'rejects an invalid filter before silencing SQL' do
+      expect { timer.install(MethodTimerSpec, only: :call) }
+        .to raise_error(ArgumentError, 'only must be an array of symbols or nil')
 
       expect(ActiveRecord::Base.logger).to equal(logger)
     end

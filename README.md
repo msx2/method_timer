@@ -69,6 +69,10 @@ MethodTimer.uninstall                            # remove all wrappers (methods 
 
 `install` options:
 
+- `only: [:call, :build]`: wrap only these method names (an array of symbols), across the class or namespace and
+  directly included modules. Public, protected and private methods can be selected. Omit it or pass `nil` to
+  wrap all methods; `[]` selects none. Names absent from a class or module are skipped. Unselected methods
+  have no wrappers, so filtering reduces profiling overhead rather than just hiding report rows.
 - `strip_root: false`: keep the full namespace in labels (by default the namespace shared by all instrumented
   classes is stripped).
 - `silence_sql: false`: keep the ActiveRecord logger (it's silenced by default, as logging every query distorts
@@ -78,6 +82,16 @@ MethodTimer.uninstall                            # remove all wrappers (methods 
 You can call `install` several times to time a few unrelated classes together. To profile a different piece of
 code in the same session, `uninstall` first, so the previous classes stop paying the per-call cost and don't show
 up in the next report. (`run` already clears the numbers from the previous run.)
+
+Already instrumented classes and modules keep their original method selection. To change their `only:` filter,
+call `uninstall` first. Included modules are instrumented at their shared owner, so this also applies when
+multiple classes include the same module.
+
+```ruby
+MethodTimer.install(MyApp::Billing, only: [:call]) # time entry points, not every helper
+MethodTimer.run { MyApp::Billing::MonthlyRun.new.call }
+# Helpers still run, but their time is included in the selected caller's self time.
+```
 
 Labels in `stats` and the report use the namespace shared by all currently instrumented classes and modules.
 Adding another class can lengthen existing labels to keep them unique. The latest `install`'s `strip_root`

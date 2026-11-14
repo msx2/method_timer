@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
 module MethodTimer
-  # Wraps every method of the instrumented classes (and their directly included modules) in a prepended module
+  # Wraps selected methods of the instrumented classes (and their directly included modules) in a prepended module
   # that calls MethodTimer.enter / MethodTimer.leave around it.
   module Instrumenter
     CALIBRATION_CALLS = 200_000
 
-    def install(root, silence_sql: true, strip_root: true)
+    def install(root, silence_sql: true, strip_root: true, only: nil)
+      valid_only = only.nil? || (only.is_a?(Array) && only.all?(Symbol))
+      raise ArgumentError, 'only must be an array of symbols or nil' unless valid_only
       @root = root
       @strip_root = strip_root
       if silence_sql && defined?(ActiveRecord::Base)
@@ -18,7 +20,7 @@ module MethodTimer
       classes << root if root.is_a?(Class)
       each_class(root) { |k| classes << k }
       already = @instrumented.size
-      classes.each { |k| instrument(k) }
+      classes.each { |k| instrument(k, only) }
       @common_prefix = common_namespace(@instrumented.keys.filter_map(&:name))
       calibrate
       warn "MethodTimer: instrumented #{@instrumented.size - already} classes/modules under #{root} " \
@@ -98,17 +100,19 @@ module MethodTimer
       name.delete_prefix("#{@common_prefix}::")
     end
 
-    def instrument(klass)
-      instrument_owner(klass)
-      own_included_modules(klass).each { |mod| instrument_owner(mod) }
+    def instrument(klass, only)
+      instrument_owner(klass, only)
+      own_included_modules(klass).each { |mod| instrument_owner(mod, only) }
     end
 
     # Prepend a timing wrapper into the method owner itself (class or module) so that each ancestor
     # layer is measured independently: a method reached via `super` still records its own-owner timing.
-    def instrument_owner(source)
+    def instrument_owner(source, only)
       return if @instrumented[source]
-      wrapper = @instrumented[source] = Module.new
-      wrap_methods(wrapper, source)
+      wrapper = Module.new
+      wrapped_methods = wrap_methods(wrapper, source, only)
+      return if only && wrapped_methods.empty?
+      @instrumented[source] = wrapper
       source.prepend(wrapper)
     end
 
@@ -118,10 +122,11 @@ module MethodTimer
       (klass.ancestors - inherited).select { |a| a.instance_of?(Module) && a != klass && a.name }
     end
 
-    def wrap_methods(wrapper, source)
+    def wrap_methods(wrapper, source, only)
       privates = source.private_instance_methods(false)
       protecteds = source.protected_instance_methods(false)
       methods = source.instance_methods(false) + privates
+      methods &= only if only
       methods.each do |m|
         define_wrapper(wrapper, m, register("#{source.name}##{m}"))
         wrapper.send(:private, m) if privates.include?(m)
