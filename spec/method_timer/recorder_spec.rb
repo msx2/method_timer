@@ -31,14 +31,14 @@ RSpec.describe MethodTimer::Recorder do
   end
 
   it 'charges SQL to the innermost instrumented method' do
-    timed(outer_id) { timed(inner_id) { timer.send(:record_sql, 0.0, 0.5) } }
+    timed(outer_id) { timed(inner_id) { timer.send(:record_sql, 0.5) } }
 
     expect(timer.stats['Spec#inner']).to include(sql_t: 0.5, sql_calls: 1)
     expect(timer.stats['Spec#outer']).to include(sql_t: 0.0, sql_calls: 0)
   end
 
   it 'ignores SQL outside instrumented methods' do
-    timer.send(:record_sql, 0.0, 0.5)
+    timer.send(:record_sql, 0.5)
 
     expect(timer.stats).to be_empty
   end
@@ -50,7 +50,7 @@ RSpec.describe MethodTimer::Recorder do
   end
 
   it 'ignores calls and SQL from other threads' do
-    Thread.new { timed(inner_id) { timer.send(:record_sql, 0.0, 0.5) } }.join
+    Thread.new { timed(inner_id) { timer.send(:record_sql, 0.5) } }.join
 
     expect(timer.stats).to be_empty
   end

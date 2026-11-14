@@ -19,6 +19,10 @@ RSpec.describe MethodTimer do
         ActiveSupport::Notifications.instrument('sql.active_record', sql: 'SELECT 1', name: 'Load', cached:)
         :queried
       end
+
+      def query_with_gc
+        ActiveSupport::Notifications.instrument('sql.active_record', name: 'Load') { 3.times { GC.start } }
+      end
     end
   end
   let(:target) { MethodTimerSpec::Target.new }
@@ -72,6 +76,15 @@ RSpec.describe MethodTimer do
       end
 
       expect(stats_for(:query)).to include(calls: 2, sql_calls: 1)
+    end
+
+    it 'counts GC during SQL only in the GC column' do
+      described_class.run { target.query_with_gc }
+
+      stats = stats_for(:query_with_gc)
+      expect(stats).to include(sql_calls: 1)
+      expect(stats[:gc_t]).to be > 0
+      expect(stats[:self_t] - stats[:sql_t] - stats[:gc_t]).to be >= 0
     end
 
     it 'records only calls made by the thread running the block' do

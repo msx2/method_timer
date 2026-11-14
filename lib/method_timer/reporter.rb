@@ -46,7 +46,7 @@ module MethodTimer
 
     def report_bench((t0, gc0, alloc0), (sql_t, sql_calls), rss, sampler)
       warn "\n%-20s %9.3fs" % ['wall', Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0]
-      warn '%-20s %9.3fs' % ['GC', (GC.stat(:time) - gc0) / 1000.0]
+      warn '%-20s %9.3fs' % ['GC', (GC.total_time - gc0) / 1_000_000_000.0]
       warn '%-20s %9.3fs (%d queries)' % ['SQL', sql_t, sql_calls]
       warn '%-20s %10d' % ['allocations', GC.stat(:total_allocated_objects) - alloc0]
       return unless rss

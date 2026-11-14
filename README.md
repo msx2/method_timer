@@ -248,6 +248,9 @@ TOTAL (wall time of run block)                                             163.2
 
 - **self(ruby)**: time spent in the method's own code, excluding instrumented callees, SQL and GC.
 - **self(sql)**: SQL run directly by the method (not by instrumented callees). Cached queries are skipped.
+- SQL durations use a monotonic clock. With ActiveSupport 7.2+, GC during SQL is excluded from SQL time and
+  counted only as GC (also in `bench`). Older ActiveSupport versions still include GC in SQL time because
+  their notifications don't expose per-event GC timing.
 - **self(gc)**: GC pauses that started while the method itself was running. Without this column, GC time would
   land on whatever method happened to be on the stack.
 - **total**: wall time including everything the method called.

@@ -32,7 +32,7 @@ module MethodTimer
   class << self
     def run(rss: false)
       reset
-      subscriber = subscribe_sql { |start, finish| record_sql(start, finish) }
+      subscriber = subscribe_sql { |duration| record_sql(duration) }
       GC.start
       @rss_start = @rss_peak = rss ? current_rss : nil
       sampler = start_rss_sampler if rss
@@ -52,14 +52,14 @@ module MethodTimer
 
     def bench(rss: false)
       sql = [0.0, 0] # [time, calls]
-      subscriber = subscribe_sql do |start, finish|
-        sql[0] += finish - start
+      subscriber = subscribe_sql do |duration|
+        sql[0] += duration
         sql[1] += 1
       end
       GC.start
       @rss_start = @rss_peak = rss ? current_rss : nil
       sampler = start_rss_sampler if rss
-      start = [Process.clock_gettime(Process::CLOCK_MONOTONIC), GC.stat(:time), GC.stat(:total_allocated_objects)]
+      start = [Process.clock_gettime(Process::CLOCK_MONOTONIC), GC.total_time, GC.stat(:total_allocated_objects)]
       yield
     ensure
       unsubscribe_sql(subscriber)
