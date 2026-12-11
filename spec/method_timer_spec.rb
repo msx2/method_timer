@@ -37,7 +37,105 @@ RSpec.describe MethodTimer do
     described_class.stats["Target##{method_name}"]
   end
 
+  shared_examples 'optional SQL capture' do |measurement|
+    it 'returns SQL in order with the source location for each query' do
+      first_line = second_line = nil
+      result = described_class.public_send(measurement, with_sql: true) do
+        first_line = __LINE__ + 1
+        ActiveSupport::Notifications.instrument('sql.active_record', sql: 'SELECT 1')
+        target.query(cached: true)
+        ActiveSupport::Notifications.instrument('sql.active_record', sql: 'SHOW TABLES', name: 'SCHEMA')
+        Thread.new { target.query }.value
+        second_line = __LINE__ + 1
+        ActiveSupport::Notifications.instrument('sql.active_record', sql: 'SELECT 2')
+        :block_value
+      end
+
+      expect(result.value).to eq(:block_value)
+      expect(result.summary).to eq(:block_value)
+      expect(result.sql_queries_count).to eq(2)
+      expect(result.sql_queries).to match([
+        { sql: 'SELECT 1', location: "#{__FILE__}:#{first_line}", duration: be >= 0 },
+        { sql: 'SELECT 2', location: "#{__FILE__}:#{second_line}", duration: be >= 0 }
+      ])
+    end
+
+    it 'groups exact matches by SQL and source location, most frequent first' do
+      first_line = second_line = nil
+      result = described_class.public_send(measurement, with_sql: true) do
+        first_line = __LINE__ + 1
+        ActiveSupport::Notifications.instrument('sql.active_record', sql: 'SELECT 1')
+        %w[1 2 1 2 1].each_with_index do |number, index|
+          second_line = __LINE__ + 1
+          ActiveSupport::Notifications.instrument('sql.active_record', sql: "SELECT #{number}") do
+            sleep(0.002) if index == 3
+          end
+        end
+      end
+
+      durations = result.sql_queries.map { |query| query.fetch(:duration) }
+      described_class.format = :hash
+      expect(result.sql_summary.fetch(:queries)).to match([
+        { sql: 'SELECT 1', location: "#{__FILE__}:#{second_line}", count: 3,
+          total_time: be_within(1e-12).of(durations[1] + durations[3] + durations[5]),
+          max_time: durations.values_at(1, 3, 5).max },
+        { sql: 'SELECT 2', location: "#{__FILE__}:#{second_line}", count: 2,
+          total_time: be_within(1e-12).of(durations[2] + durations[4]), max_time: durations.values_at(2, 4).max },
+        { sql: 'SELECT 1', location: "#{__FILE__}:#{first_line}", count: 1,
+          total_time: durations.first, max_time: durations.first }
+      ])
+      expect(result.sql_queries_count).to eq(6)
+    ensure
+      described_class.format = :table
+    end
+
+    it 'renders SQL as a table without splitting multiline queries into extra rows' do
+      query_line = nil
+      result = described_class.public_send(measurement, with_sql: true) do
+        query_line = __LINE__ + 1
+        ActiveSupport::Notifications.instrument('sql.active_record', sql: "SELECT 1\nFROM invoices") { sleep(0.002) }
+      end
+
+      duration = result.sql_queries.first.fetch(:duration)
+      expect(duration).to be >= 0.002
+      location = "#{__FILE__}:#{query_line}"
+      expected_rows = [
+        format('%5s  %10s  %10s  %-*s  %s', 'Count', 'SQL time', 'Max time', location.size, 'Location', 'SQL'),
+        format('    1  %9.5fs  %9.5fs  %s  SELECT 1\nFROM invoices', duration, duration, location)
+      ]
+      expect { result.sql_summary }.to output("#{expected_rows.join("\n")}\n").to_stderr
+    end
+
+    it 'returns an empty list when no SQL is executed' do
+      result = described_class.public_send(measurement, with_sql: true) { nil }
+
+      expect(result.sql_queries_count).to eq(0)
+      expect(result.sql_queries).to be_empty
+      expect { result.sql_summary }.to output("No SQL queries captured.\n").to_stderr
+      described_class.format = :hash
+      summary = nil
+      expect { summary = result.sql_summary }.not_to output.to_stderr
+      expect(summary).to eq(queries: [])
+    ensure
+      described_class.format = :table
+    end
+
+    it 'captures SQL and samples RSS in the same measurement' do
+      allow(described_class).to receive(:warn).and_call_original
+      result = nil
+
+      expect do
+        result = described_class.public_send(measurement, with_sql: true, rss: true) { target.query }
+      end.to output(/RSS peak/).to_stderr
+
+      expect(result.sql_queries_count).to eq(1)
+      expect(result.sql_queries.first).to include(sql: 'SELECT 1')
+    end
+  end
+
   describe '.run' do
+    include_examples 'optional SQL capture', :run
+
     it 'counts every call and returns the block value' do
       result = described_class.run { Array.new(20_000) { target.counted }.size }
 
@@ -104,6 +202,8 @@ RSpec.describe MethodTimer do
   end
 
   describe '.bench' do
+    include_examples 'optional SQL capture', :bench
+
     it 'counts only SQL from its own thread, even when it is not the main thread' do
       allow(described_class).to receive(:warn).and_call_original
 

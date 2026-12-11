@@ -105,11 +105,12 @@ result = MethodTimer.run(rss: true) { thing_to_profile }
 ```
 
 Resets previous counters, forces GC before timing, then profiles the block on its current
-thread. Returns the block's value. Existing instrumentation stays installed between runs.
+thread. Returns the block's value by default. Existing instrumentation stays installed between runs.
 
 - With the default `format = :table`, prints a method report to stderr on exit.
 - With `format = :hash`, saves the measurement without rendering a report.
 - `rss: false` is the default. `rss: true` additionally samples process memory.
+- `with_sql: true` additionally returns [captured SQL](#sql-capture) alongside the block's value.
 - Exceptions propagate normally. Measurements for a block that raises are still saved,
   and table mode still attempts to print them.
 
@@ -123,13 +124,38 @@ result = MethodTimer.bench(rss: true) { thing_to_measure }
 ```
 
 Measures wall time, GC time, same-thread SQL and process-wide allocations without enabling
-per-method recording. Returns the block's value. It resets prior counters and replaces
+per-method recording. Returns the block's value by default. It resets prior counters and replaces
 the saved measurement; its method map is empty.
 
-Like `run`, it forces GC before measurement, supports `rss:`, prints only in table mode,
+Like `run`, it forces GC before measurement, supports `rss:` and `with_sql:`, prints only in table mode,
 and preserves exceptions. End counters are captured before cleanup and rendering.
 For comparisons, use a fresh process without installed wrappers; already-installed wrappers
 still perform their inactive thread check during `bench`.
+
+## SQL capture
+
+`with_sql: true` returns a result with `value` (the block's return value),
+also available as `summary`, plus `sql_queries_count` and `sql_queries`. The list contains one
+`{ sql:, location:, duration: }` entry per captured query, in order, including repeated statements.
+The `duration` is the same SQL timing used by the report, in seconds. The `location` is a
+best-effort `file:line` outside Active Record, Active Support, Active Model and MethodTimer,
+or `nil` if no frame can be identified.
+
+`sql_summary` groups entries by exact SQL text and location, sorted by descending count.
+The same SQL from different locations appears in separate groups. The summary is computed
+on demand, outside the measurement, using the current `MethodTimer.format`:
+
+- `:table` prints the count, total SQL time, maximum SQL time, location and SQL columns
+  to stderr as soon as you call `result.sql_summary`. Newlines and tabs in SQL are escaped in the table.
+- `:hash` returns `{ queries: [...] }` without printing, with one
+  `{ sql:, location:, count:, total_time:, max_time: }` per group. `total_time` is the sum of query durations
+  and `max_time` is the slowest individual duration, both in seconds.
+
+Both `run` and `bench` collect uncached, non-schema queries from the measuring thread,
+including queries outside instrumented methods. Without SQL notifications the list is
+empty. The list is available on the result regardless of report format. Capturing SQL
+and stack locations adds time and allocations to the measurement, so it is off by default.
+Use `with_sql: true, rss: true` to capture SQL and sample memory in the same measurement.
 
 ## `format`
 

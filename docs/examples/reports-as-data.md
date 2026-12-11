@@ -3,7 +3,7 @@
 [README](../../README.md) · [Report reference and schema](../reference.md#report)
 
 Use hash mode when another piece of console code needs the numbers. Formatting is global,
-but measurement methods still return the block's value.
+and measurement methods return the block's value by default.
 
 ## Measure without printing a table
 

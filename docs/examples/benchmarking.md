@@ -44,7 +44,7 @@ These are individual measurements, not a general speed claim. Compare `wall` for
 counts can explain a wall-time improvement, but do not measure retained memory.
 
 `bench` forces GC before timing; work and GC inside the block are included. Cleanup and
-report rendering are excluded. Its return value is the original block value.
+report rendering are excluded. By default it returns the original block value.
 Inputs, warmup, cache state, retained results and execution order can all affect a comparison;
 for stronger conclusions, repeat in fresh processes with equivalent setup.
 

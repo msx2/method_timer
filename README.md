@@ -140,6 +140,78 @@ MethodTimer.bench { names.map { |name| name.strip.downcase } }
 It reports wall time, GC, SQL and allocations, and still returns the block's value.
 See [benchmarking and memory](docs/examples/benchmarking.md) for a complete comparison.
 
+### Capture SQL and its call sites
+
+For an invoice export that loads customer records, capture SQL alongside the usual benchmark:
+
+```ruby
+MethodTimer.format = :table
+result = MethodTimer.bench(with_sql: true) { InvoiceExport.new.call }
+result.sql_summary
+```
+
+Example stderr: `bench` prints the timing report, then `sql_summary` prints the grouped queries:
+
+```text
+wall                     0.010s
+GC                       0.000s
+SQL                      0.009s (6 queries)
+allocations                 489
+Count    SQL time    Max time  Location                            SQL
+    3    0.00624s    0.00312s  /app/services/invoice_export.rb:42  SELECT "customers".* FROM "customers" WHERE "customers"."id" = $1 LIMIT $2
+    2    0.00212s    0.00142s  /app/services/invoice_export.rb:56  SELECT "customers".* FROM "customers" WHERE "customers"."id" = $1 LIMIT $2
+    1    0.00029s    0.00029s  /app/services/invoice_export.rb:37  SELECT "invoices".* FROM "invoices" LIMIT $1
+```
+
+The same customer query appears in two rows because it ran from two different lines.
+`Max time` is the duration of the slowest individual call in each group.
+Use `sql_queries` for the individual queries in execution order:
+
+```ruby
+result.sql_queries_count # => 6
+result.sql_queries.first
+# => { sql: 'SELECT "invoices".* FROM "invoices" LIMIT $1',
+#      location: "/app/services/invoice_export.rb:37", duration: 0.00029 }
+
+result.summary # The export's return value; also available as result.value
+```
+
+Switch to `:hash` to get the same grouped data without printing or running the export again:
+
+```ruby
+MethodTimer.format = :hash
+result.sql_summary
+```
+
+Example return value:
+
+```ruby
+{
+  queries: [
+    { sql: 'SELECT "customers".* FROM "customers" WHERE "customers"."id" = $1 LIMIT $2',
+      location: "/app/services/invoice_export.rb:42", count: 3, total_time: 0.00624, max_time: 0.00312 },
+    { sql: 'SELECT "customers".* FROM "customers" WHERE "customers"."id" = $1 LIMIT $2',
+      location: "/app/services/invoice_export.rb:56", count: 2, total_time: 0.00212, max_time: 0.00142 },
+    { sql: 'SELECT "invoices".* FROM "invoices" LIMIT $1',
+      location: "/app/services/invoice_export.rb:37", count: 1, total_time: 0.00029, max_time: 0.00029 }
+  ]
+}
+```
+
+To get a per-method profile alongside the SQL summary, use `run`:
+
+```ruby
+MethodTimer.format = :table
+MethodTimer.install(InvoiceExport)
+result = MethodTimer.run(with_sql: true) { InvoiceExport.new.call }
+result.sql_summary
+MethodTimer.uninstall
+```
+
+`run` prints the per-method report to stderr. Calling `result.sql_summary` then prints
+the same SQL summary table shown above. Without `with_sql: true`, both `run` and `bench`
+return the block's value directly. See [SQL capture](docs/reference.md#sql-capture) for filtering and overhead.
+
 ## Reading the columns
 
 | Column | Meaning |
