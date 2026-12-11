@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 - December 11, 2026
+
+### Added
+
+- Capture SQL with `run(with_sql: true)` and `bench(with_sql: true)`. The result exposes
+  `sql_queries`, `sql_queries_count` and the block's return value as `value`. Each query
+  includes its SQL text and, when available, the source file and line.
+- SQL capture works with `rss: true` and preserves automatic table output in table mode.
+  Without `with_sql: true`, both methods still return the block's value directly.
+- Use `result.sql_summary` to find repeated SQL grouped by exact text and call site.
+  Each group includes its total SQL time and slowest individual duration. The summary prints
+  a table to stderr or returns a hash, depending on `MethodTimer.format`.
+  `result.summary` is an alias for `result.value`.
+
 ## 0.2.0 - November 14, 2026
 
 ### Added
